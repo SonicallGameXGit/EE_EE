@@ -1,3 +1,6 @@
 [submodule "libs/raylib"]
 	path = libs/raylib
 	url = https://github.com/raysan5/raylib.git
+[submodule "libs/GLM"]
+	path = libs/GLM
+	url = https://github.com/g-truc/glm.git

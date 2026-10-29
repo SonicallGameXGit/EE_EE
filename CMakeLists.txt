@@ -5,10 +5,11 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 add_subdirectory(libs/raylib)
+add_subdirectory(libs/GLM)
 
 add_executable(${PROJECT_NAME}
     src/main.cpp
 )
 
-target_link_libraries(${PROJECT_NAME} PRIVATE raylib)
-target_include_directories(${PROJECT_NAME} PRIVATE libs/raylib/src)
+target_link_libraries(${PROJECT_NAME} PRIVATE raylib glm::glm)
+target_include_directories(${PROJECT_NAME} PRIVATE libs/raylib/src libs/GLM)

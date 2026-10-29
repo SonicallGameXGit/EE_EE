@@ -1,72 +1,72 @@
-/*******************************************************************************************
-*
-*   raylib [core] example - basic window
-*
-*   Example complexity rating: [★☆☆☆] 1/4
-*
-*   Welcome to raylib!
-*
-*   To test examples, just press F6 and execute 'raylib_compile_execute' script
-*   Note that compiled executable is placed in the same folder as .c file
-*
-*   To test the examples on Web, press F6 and execute 'raylib_compile_execute_web' script
-*   Web version of the program is generated in the same folder as .c file
-*
-*   You can find all basic examples on C:\raylib\raylib\examples folder or
-*   raylib official webpage: www.raylib.com
-*
-*   Enjoy using raylib. :)
-*
-*   Example originally created with raylib 1.0, last time updated with raylib 1.0
-*
-*   Example licensed under an unmodified zlib/libpng license, which is an OSI-certified,
-*   BSD-like license that allows static linking with closed source software
-*
-*   Copyright (c) 2013-2026 Ramon Santamaria (@raysan5)
-*
-********************************************************************************************/
+#include <cstdio>
+#include <vector>
+#include <glm/gtc/random.hpp>
 
-#include <raylib.h>
+struct Neuron {
+    float value;
+    Neuron() : value() {}
+    explicit Neuron(const float value) : value(value) {}
+    ~Neuron() = default;
 
-//------------------------------------------------------------------------------------
-// Program main entry point
-//------------------------------------------------------------------------------------
-int main(void)
-{
-    // Initialization
-    //--------------------------------------------------------------------------------------
-    const int screenWidth = 800;
-    const int screenHeight = 450;
-
-    InitWindow(screenWidth, screenHeight, "raylib [core] example - basic window");
-
-    SetTargetFPS(60);               // Set our game to run at 60 frames-per-second
-    //--------------------------------------------------------------------------------------
-
-    // Main game loop
-    while (!WindowShouldClose())    // Detect window close button or ESC key
-    {
-        // Update
-        //----------------------------------------------------------------------------------
-        // TODO: Update your variables here
-        //----------------------------------------------------------------------------------
-
-        // Draw
-        //----------------------------------------------------------------------------------
-        BeginDrawing();
-
-            ClearBackground(RAYWHITE);
-
-            DrawText("Congrats! You created your first window!", 190, 200, 20, LIGHTGRAY);
-
-        EndDrawing();
-        //----------------------------------------------------------------------------------
+    void applySigmoid() {
+        this->value = 1.0f / (1.0f + glm::exp(-this->value));
     }
+    void applyBias(const float bias) {
+        this->value += bias;
+    }
+};
+struct Layer {
+    std::vector<Neuron> neurons;
+    float bias;
 
-    // De-Initialization
-    //--------------------------------------------------------------------------------------
-    CloseWindow();        // Close window and OpenGL context
-    //--------------------------------------------------------------------------------------
+    explicit Layer(const size_t numNeurons, bool randomize) : neurons(), bias() {
+        if (randomize) {
+            this->neurons.reserve(numNeurons);
+            for (size_t i = 0; i < numNeurons; i++) {
+                this->neurons.emplace_back(glm::linearRand(-1.0f, 1.0f));
+            }
+            this->bias = glm::linearRand(-1.0f, 1.0f);
+        } else {
+            this->neurons.resize(numNeurons);
+        }
+    }
+    ~Layer() = default;
+};
+struct Connection {
+    Layer *const a;
+    Layer *const b;
+    std::vector<float> weights;
+
+    Connection(Layer &a, Layer &b, const float bias) : a(&a), b(&b), weights() {
+        const size_t capacity = a.neurons.size() * b.neurons.size();
+        this->weights.reserve(capacity);
+        for (size_t i = 0; i < capacity; i++) {
+            this->weights.push_back(glm::linearRand(-1.0f, 1.0f));
+        }
+    }
+    ~Connection() = default;
+
+    void forward() {
+        for (size_t i = 0; i < this->b->neurons.size(); i++) {
+            this->b->neurons[i].value = 0.0f;
+            for (size_t j = 0; j < this->a->neurons.size(); j++) {
+                this->b->neurons[i].value += this->a->neurons[j].value * this->weights[j + i * this->a->neurons.size()];
+            }
+            this->b->neurons[i].applyBias(this->b->bias);
+            this->b->neurons[i].applySigmoid();
+        }
+    }
+};
+
+int main() {
+    Layer a = Layer(8, true);
+    Layer b = Layer(10, false);
+    Connection connection = Connection(a, b, 0.0f);
+    connection.forward();
+    for (const Neuron neuron : b.neurons) {
+        printf("%f ", neuron.value);
+    }
+    printf("\n");
 
     return 0;
 }
