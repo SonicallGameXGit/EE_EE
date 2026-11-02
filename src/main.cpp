@@ -1,5 +1,6 @@
 #include <cstdio>
 #include <vector>
+#include <algorithm>
 #include <glm/gtc/random.hpp>
 
 struct Neuron {
@@ -8,13 +9,19 @@ struct Neuron {
     explicit Neuron(const float value) : value(value) {}
     ~Neuron() = default;
 
-    void applySigmoid() {
-        this->value = 1.0f / (1.0f + glm::exp(-this->value));
+    static float getActivatedValue(const float value) {
+        return 1.0f / (1.0f + glm::exp(-value));
+    }
+    static float getActivationSlope(const float activatedValue) {
+        return activatedValue * (1.0f - activatedValue);
     }
 };
 struct Layer {
     std::vector<Neuron> neurons;
-    explicit Layer(const size_t numNeurons) : neurons(numNeurons) {}
+    // ! FIXME: This is a temporary solution, until I'll find anything better
+    std::vector<float> deltas; // Store the chain rule outputs (aka. deltas) for backpropagation
+    explicit Layer(const size_t numNeurons) : neurons(numNeurons), deltas(numNeurons, 0.0f) {}
+    explicit Layer(const std::vector<Neuron> &neurons) : neurons(neurons), deltas(neurons.size(), 0.0f) {}
     ~Layer() = default;
 };
 struct Connection {
@@ -51,22 +58,89 @@ struct Connection {
                 this->b->neurons[i].value += this->a->neurons[j].value * this->getWeight(j, i);
             }
             this->b->neurons[i].value += this->getBiasWeight(i); // bias weight
-            this->b->neurons[i].applySigmoid();
+            this->b->neurons[i].value = Neuron::getActivatedValue(this->b->neurons[i].value);
+        }
+    }
+};
+struct Network {
+    Layer inputLayer, outputLayer;
+    std::vector<Layer> hiddenLayers;
+    std::vector<Connection> connections;
+
+    Network(const std::vector<Neuron> &inputNeurons, const size_t numOutputNeurons, const std::vector<size_t> &numHiddenLayersNeurons) : inputLayer(inputNeurons), outputLayer(numOutputNeurons), hiddenLayers(), connections() {
+        std::transform(numHiddenLayersNeurons.begin(), numHiddenLayersNeurons.end(), std::back_inserter(hiddenLayers), [](const size_t &numNeurons) { return Layer(std::vector<Neuron>(numNeurons)); });
+
+        this->connections.reserve(hiddenLayers.size() + 1);
+        if (hiddenLayers.size() > 0) {
+            this->connections.push_back(Connection(this->inputLayer, this->hiddenLayers[0]));
+            for (size_t i = 0; i < hiddenLayers.size() - 1; i++) {
+                this->connections.push_back(Connection(this->hiddenLayers[i], this->hiddenLayers[i + 1]));
+            }
+            this->connections.push_back(Connection(this->hiddenLayers[hiddenLayers.size() - 1], this->outputLayer));
+        } else {
+            this->connections.push_back(Connection(this->inputLayer, this->outputLayer));
+        }
+    }
+    ~Network() = default;
+
+    void forward() {
+        for (size_t i = 0; i < this->connections.size(); i++) {
+            this->connections[i].forward();
         }
     }
     void backward(const std::vector<float> &answers, const float learnRate) {
-        if (answers.size() != this->b->neurons.size()) {
-            printf("Error: answers size (%zu) does not match output layer size (%zu)\n", answers.size(), this->b->neurons.size());
+        if (answers.size() != this->outputLayer.neurons.size()) {
+            printf("Error: answers size (%zu) does not match output layer size (%zu)\n", answers.size(), this->outputLayer.neurons.size());
             return;
         }
 
-        for (size_t i = 0; i < this->b->neurons.size(); i++) {
-            const float chainRuleOutput = this->b->neurons[i].value;
-            const float chainRuleGeneralSlope = -2.0f * (answers[i] - chainRuleOutput) * chainRuleOutput * (1.0f - chainRuleOutput);
-            for (size_t j = 0; j < this->a->neurons.size(); j++) {
-                this->setWeight(j, i, this->getWeight(j, i) - chainRuleGeneralSlope * this->a->neurons[j].value * learnRate);
+        // Pass 1. Backpropagate through all the connections to fill the neurons' deltas with the chain rule outputs (aka. deltas), required for proper weights updates for any number of layers
+        // Backpropagate through the last (output) connection based on the answers
+        Connection &lastConnection = this->connections[this->connections.size() - 1];
+        for (size_t i = 0; i < lastConnection.b->neurons.size(); i++) {
+            const float chainRuleOutput = lastConnection.b->neurons[i].value;
+            // Explanation:
+            // 1. The derivative of the loss function: "dL/dy = 2 * (y_true - y_pred)". Source: "L = (y_true - y_pred)^2"
+            // 2. The derivative of the difference between the true and predicted values: "d(y_true - y_pred)/dy_pred = -1". Source: "y_true - y_pred"
+            // 2.1. So instead of multiplying by -1, we can just negate the first term in the chain rule: "dL/dy_pred = -2 * (y_true - y_pred)"
+            // 3. The derivative of the sigmoid function: "d(sigmoid(x))/dx = sigmoid(x) * (1 - sigmoid(x))". Source: "sigmoid(x) = 1 / (1 + exp(-x))"
+            
+            // chainRuleGeneralSlope, aka. dLoss/dz
+            const float chainRuleGeneralSlope = -2.0f * (answers[i] - chainRuleOutput) * Neuron::getActivationSlope(chainRuleOutput);
+            lastConnection.b->deltas[i] = chainRuleGeneralSlope; // Store the chain rule output for backpropagation through the hidden layers
+        }
+        // Backpropagate through the hidden layers' connections based on the chain rule outputs from the next layer
+        for (size_t i = this->connections.size() - 1; i > 0; i--) {
+            const Connection &connection = this->connections[i];
+            for (size_t j = 0; j < connection.a->neurons.size(); j++) {
+                const float inputValue = this->connections[i].a->neurons[j].value;
+                const float inputActivationSlope = Neuron::getActivationSlope(inputValue);
+                this->connections[i].a->deltas[j] = 0.0f;
+                for (size_t k = 0; k < connection.b->deltas.size(); k++) {
+                    this->connections[i].a->deltas[j] += inputActivationSlope * connection.getWeight(j, k) * connection.b->deltas[k];
+                }
             }
-            this->setBiasWeight(i, this->getBiasWeight(i) - chainRuleGeneralSlope * learnRate);
+        }
+
+        // Pass 2. Update the weights based on the chain rule outputs (aka. deltas) stored in the neurons' deltas
+        // Update the weights of the last (output) connection
+        for (size_t i = 0; i < lastConnection.b->neurons.size(); i++) {
+            const float delta = lastConnection.b->deltas[i];
+            for (size_t j = 0; j < lastConnection.a->neurons.size(); j++) {
+                lastConnection.setWeight(j, i, lastConnection.getWeight(j, i) - delta * lastConnection.a->neurons[j].value * learnRate);
+            }
+            lastConnection.setBiasWeight(i, lastConnection.getBiasWeight(i) - delta * learnRate);
+        }
+        // Update the weights of the hidden layers' connections
+        for (size_t i = this->connections.size() - 2; i != static_cast<size_t>(-1); i--) {
+            Connection &connection = this->connections[i];
+            for (size_t j = 0; j < connection.b->deltas.size(); j++) {
+                const float delta = connection.b->deltas[j];
+                for (size_t k = 0; k < connection.a->neurons.size(); k++) {
+                    connection.setWeight(k, j, connection.getWeight(k, j) - delta * connection.a->neurons[k].value * learnRate);
+                }
+                connection.setBiasWeight(j, connection.getBiasWeight(j) - delta * learnRate);
+            }
         }
     }
 };
@@ -87,39 +161,40 @@ void printFloats(const std::vector<float> &floats) {
 
 int main() {
     srand(time(nullptr));
-    printf("Iterations: 100\nLearning Rate: 0.1\n\nCorrect Answers:\n");
+    printf("Iterations: 100\nLearning Rate: 0.1\n\nCorrect Answers:\n          ");
 
-    Layer a = Layer(8);
-    for (size_t i = 0; i < a.neurons.size(); i++) {
-        a.neurons[i].value = glm::linearRand(0.0f, 1.0f);
+    std::vector<Neuron> inputNeurons = std::vector<Neuron>(32 * 32);
+    for (size_t i = 0; i < inputNeurons.size(); i++) {
+        inputNeurons[i].value = glm::linearRand(0.0f, 1.0f);
     }
-    Layer b = Layer(10);
-    std::vector<float> answers = std::vector<float>(b.neurons.size());
+
+    Network network = Network(inputNeurons, 10, { 5, 5 });
+    
+    std::vector<float> answers = std::vector<float>(network.outputLayer.neurons.size());
     answers[answers.size() / 2] = 1.0f;
     printFloats(answers);
     printf("\nUntrained Output:\n- Output: ");
-
-    Connection connection = Connection(a, b);
-    connection.forward();
-    printLayer(b);
+    
+    network.forward();
+    printLayer(network.outputLayer);
     printf("- Errors: ");
     std::vector<float> errors = std::vector<float>();
-    errors.reserve(b.neurons.size());
-    for (size_t i = 0; i < b.neurons.size(); i++) {
-        errors.push_back(glm::pow(answers[i] - b.neurons[i].value, 2.0f));
+    errors.reserve(network.outputLayer.neurons.size());
+    for (size_t i = 0; i < network.outputLayer.neurons.size(); i++) {
+        errors.push_back(glm::pow(answers[i] - network.outputLayer.neurons[i].value, 2.0f));
     }
     printFloats(errors);
 
     for (size_t i = 0; i < 100; i++) {
-        connection.forward();
-        connection.backward(answers, 0.1f);
+        network.forward();
+        network.backward(answers, 0.1f);
     }
     printf("\nTrained Output:\n- Output: ");
-    connection.forward();
-    printLayer(b);
+    network.forward();
+    printLayer(network.outputLayer);
     printf("- Errors: ");
     for (size_t i = 0; i < errors.size(); i++) {
-        errors[i] = glm::pow(answers[i] - b.neurons[i].value, 2.0f);
+        errors[i] = glm::pow(answers[i] - network.outputLayer.neurons[i].value, 2.0f);
     }
     printFloats(errors);
 
