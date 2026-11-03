@@ -8,8 +8,10 @@ add_subdirectory(libs/raylib)
 add_subdirectory(libs/GLM)
 
 add_executable(${PROJECT_NAME}
-    src/main.cpp
+    # src/main.cpp
+    # tests/mnist/mnist_training.cpp
+    tests/mnist/mnist_drawing_test.cpp
 )
 
 target_link_libraries(${PROJECT_NAME} PRIVATE raylib glm::glm)
-target_include_directories(${PROJECT_NAME} PRIVATE libs/raylib/src libs/GLM)
+target_include_directories(${PROJECT_NAME} PRIVATE include/ libs/raylib/src libs/GLM)
