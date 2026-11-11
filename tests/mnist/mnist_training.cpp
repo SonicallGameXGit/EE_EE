@@ -3,8 +3,8 @@
 #include <util/image.hpp>
 
 int main() {
-    const MNISTImages images = MNISTImages::fromFile("./assets/MNIST/train-images.idx3-ubyte").value();
-    const MNISTLabels labels = MNISTLabels::fromFile("./assets/MNIST/train-labels.idx1-ubyte").value();
+    const ImagesMNIST images = ImagesMNIST::fromFile("./assets/mnist/train-images.idx3-ubyte").value();
+    const LabelsMNIST labels = LabelsMNIST::fromFile("./assets/mnist/train-labels.idx1-ubyte").value();
     if (images.items.size() != labels.items.size()) {
         printf("Error: Number of images (%zu) does not match number of labels (%zu)\n", images.items.size(), labels.items.size());
         return 1;

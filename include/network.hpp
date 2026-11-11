@@ -8,18 +8,45 @@
 #include <optional>
 #include <stdexcept>
 #include <utility>
+#include <functional>
+
+enum class ActivationType : uint8_t {
+    Sigmoid, ReLU,
+    
+    Last = ReLU
+};
+namespace {
+    static std::function<float(const float)> ActivationType_Functions_getActivateValue[] = {
+        /* ActivationType::Sigmoid */ [](const float value) -> float {
+            return 1.0f / (1.0f + glm::exp(-value));
+        },
+        /* ActivationType::ReLU */    [](const float value) -> float {
+            return glm::max(value, 0.0f);
+        },
+    };
+    static std::function<float(const float)> ActivationType_Functions_getActivationSlope[] = {
+        /* ActivationType::Sigmoid */ [](const float activatedValue) -> float {
+            return activatedValue * (1.0f - activatedValue);
+        },
+        /* ActivationType::ReLU */    [](const float activatedValue) -> float {
+            return static_cast<float>(activatedValue > 0.0f);
+        },
+    };
+}
 
 struct Neuron {
+    ActivationType activationType;
     float value;
-    Neuron() : value() {}
-    explicit Neuron(const float value) : value(value) {}
+
+    Neuron() : activationType(ActivationType::Sigmoid), value() {}
+    explicit Neuron(const float value) : activationType(ActivationType::Sigmoid), value(value) {}
     ~Neuron() = default;
 
-    static float getActivatedValue(const float value) {
-        return 1.0f / (1.0f + glm::exp(-value));
+    float getActivatedValue(const float value) const {
+        return ActivationType_Functions_getActivateValue[static_cast<size_t>(this->activationType)](value);
     }
-    static float getActivationSlope(const float activatedValue) {
-        return activatedValue * (1.0f - activatedValue);
+    float getActivationSlope(const float activatedValue) const {
+        return ActivationType_Functions_getActivationSlope[static_cast<size_t>(this->activationType)](activatedValue);
     }
 };
 struct Layer {
@@ -43,6 +70,7 @@ struct Connection {
             this->weights.push_back(glm::linearRand(-1.0f, 1.0f));
         }
     }
+    Connection(Layer &a, Layer &b, std::vector<float> &&weights) : a(&a), b(&b), weights(std::move(weights)) {}
     ~Connection() = default;
 
     float getWeight(const size_t aIndex, const size_t bIndex) const {
@@ -64,7 +92,7 @@ struct Connection {
                 this->b->neurons[i].value += this->a->neurons[j].value * this->getWeight(j, i);
             }
             this->b->neurons[i].value += this->getBiasWeight(i); // bias weight
-            this->b->neurons[i].value = Neuron::getActivatedValue(this->b->neurons[i].value);
+            this->b->neurons[i].value = this->b->neurons[i].getActivatedValue(this->b->neurons[i].value);
         }
     }
 };
@@ -98,6 +126,18 @@ struct Network {
             this->connections[i].weights = std::move(loadedWeights[i]);
         }
     }
+    Network(const Network &) = delete;
+    Network &operator=(const Network &) = delete;
+    Network(Network &&other) : inputLayer(std::move(other.inputLayer)), outputLayer(std::move(other.outputLayer)), hiddenLayers(std::move(other.hiddenLayers)), connections() {
+        this->connections.reserve(other.connections.size());
+        Layer *previousLayer = &this->inputLayer;
+        size_t connectionIndex = 0;
+        for (Layer &hiddenLayer : this->hiddenLayers) {
+            this->connections.emplace_back(*previousLayer, hiddenLayer, std::move(other.connections[connectionIndex++].weights));
+            previousLayer = &hiddenLayer;
+        }
+        this->connections.emplace_back(*previousLayer, this->outputLayer, std::move(other.connections[connectionIndex].weights));
+    }
     ~Network() = default;
 
     void forward() {
@@ -123,7 +163,7 @@ struct Network {
             // 3. The derivative of the sigmoid function: "d(sigmoid(x))/dx = sigmoid(x) * (1 - sigmoid(x))". Source: "sigmoid(x) = 1 / (1 + exp(-x))"
             
             // chainRuleGeneralSlope, aka. dLoss/dz
-            const float chainRuleGeneralSlope = -2.0f * (answers[i] - chainRuleOutput) * Neuron::getActivationSlope(chainRuleOutput);
+            const float chainRuleGeneralSlope = -2.0f * (answers[i] - chainRuleOutput) * lastConnection.b->neurons[i].getActivationSlope(chainRuleOutput);
             lastConnection.b->deltas[i] = chainRuleGeneralSlope; // Store the chain rule output for backpropagation through the hidden layers
         }
         // Backpropagate through the hidden layers' connections based on the chain rule outputs from the next layer
@@ -131,7 +171,7 @@ struct Network {
             const Connection &connection = this->connections[i];
             for (size_t j = 0; j < connection.a->neurons.size(); j++) {
                 const float inputValue = this->connections[i].a->neurons[j].value;
-                const float inputActivationSlope = Neuron::getActivationSlope(inputValue);
+                const float inputActivationSlope = this->connections[i].a->neurons[j].getActivationSlope(inputValue);
                 this->connections[i].a->deltas[j] = 0.0f;
                 for (size_t k = 0; k < connection.b->deltas.size(); k++) {
                     this->connections[i].a->deltas[j] += inputActivationSlope * connection.getWeight(j, k) * connection.b->deltas[k];
@@ -185,6 +225,21 @@ bool saveNetwork(const char *path, const Network &network) {
     layersNumNeurons.push_back(network.outputLayer.neurons.size());
     file.write(reinterpret_cast<char*>(layersNumNeurons.data()), layersNumNeurons.size() * sizeof(uint32_t));
 
+    // Write each neuron's activation type in layer order
+    std::vector<uint8_t> activationTypes = std::vector<uint8_t>();
+    for (const Neuron &neuron : network.inputLayer.neurons) {
+        activationTypes.push_back(static_cast<uint8_t>(neuron.activationType));
+    }
+    for (const Layer &layer : network.hiddenLayers) {
+        for (const Neuron &neuron : layer.neurons) {
+            activationTypes.push_back(static_cast<uint8_t>(neuron.activationType));
+        }
+    }
+    for (const Neuron &neuron : network.outputLayer.neurons) {
+        activationTypes.push_back(static_cast<uint8_t>(neuron.activationType));
+    }
+    file.write(reinterpret_cast<const char*>(activationTypes.data()), activationTypes.size() * sizeof(uint8_t));
+
     // Write connections/weights
     for (const Connection &connection : network.connections) {
         const uint32_t numWeights = connection.weights.size();
@@ -228,6 +283,23 @@ std::optional<Network> openNetwork(const char *path) {
         return std::nullopt;
     }
 
+    size_t totalNeurons = 0;
+    for (const uint32_t layerSize : layerSizes) {
+        totalNeurons += layerSize;
+    }
+    std::vector<uint8_t> activationTypes = std::vector<uint8_t>(totalNeurons);
+    file.read(reinterpret_cast<char*>(activationTypes.data()), activationTypes.size() * sizeof(uint8_t));
+    if (!file) {
+        printf("Error: Failed to read neuron activation types from '%s'\n", path);
+        return std::nullopt;
+    }
+    for (const uint8_t activationType : activationTypes) {
+        if (activationType > static_cast<uint8_t>(ActivationType::Last)) {
+            printf("Error: Invalid neuron activation type in network file '%s'\n", path);
+            return std::nullopt;
+        }
+    }
+
     std::vector<size_t> hiddenLayerSizes = std::vector<size_t>();
     for (size_t i = 1; i + 1 < layerSizes.size(); i++) {
         hiddenLayerSizes.push_back(layerSizes[i]);
@@ -255,11 +327,23 @@ std::optional<Network> openNetwork(const char *path) {
         }
     }
 
-    return std::optional<Network>(
-        std::in_place,
+    Network network(
         layerSizes.front(),
         layerSizes.back(),
         hiddenLayerSizes,
         std::move(weights)
     );
+    size_t activationIndex = 0;
+    for (Neuron &neuron : network.inputLayer.neurons) {
+        neuron.activationType = static_cast<ActivationType>(activationTypes[activationIndex++]);
+    }
+    for (Layer &layer : network.hiddenLayers) {
+        for (Neuron &neuron : layer.neurons) {
+            neuron.activationType = static_cast<ActivationType>(activationTypes[activationIndex++]);
+        }
+    }
+    for (Neuron &neuron : network.outputLayer.neurons) {
+        neuron.activationType = static_cast<ActivationType>(activationTypes[activationIndex++]);
+    }
+    return std::optional<Network>(std::move(network));
 }

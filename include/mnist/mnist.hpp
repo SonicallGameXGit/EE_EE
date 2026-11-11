@@ -9,13 +9,13 @@
 #include <stdexcept>
 #include <util/bytes.hpp>
 
-struct MNISTImages {
+struct ImagesMNIST {
     char *path;
     int32_t imageWidth;
     int32_t imageHeight;
     std::vector<std::vector<float>> items;
 
-    static std::optional<MNISTImages> fromFile(const char *path) {
+    static std::optional<ImagesMNIST> fromFile(const char *path) {
         std::ifstream file = std::ifstream(path, std::ios::binary);
         if (!file.is_open()) {
             printf("Error: Failed to open file '%s'\n", path);
@@ -30,7 +30,7 @@ struct MNISTImages {
             return std::nullopt;
         }
 
-        MNISTImages metadata;
+        ImagesMNIST metadata;
         metadata.path = const_cast<char*>(path);
         int32_t numImages;
         file.read(reinterpret_cast<char*>(&numImages), sizeof(numImages));
@@ -55,11 +55,11 @@ struct MNISTImages {
         return metadata;
     }
 };
-struct MNISTLabels {
+struct LabelsMNIST {
     char *path;
     std::vector<int8_t> items;
 
-    static std::optional<MNISTLabels> fromFile(const char *path) {
+    static std::optional<LabelsMNIST> fromFile(const char *path) {
         std::ifstream file = std::ifstream(path, std::ios::binary);
         if (!file.is_open()) {
             printf("Error: Failed to open file '%s'\n", path);
@@ -74,7 +74,7 @@ struct MNISTLabels {
             return std::nullopt;
         }
 
-        MNISTLabels metadata;
+        LabelsMNIST metadata;
         metadata.path = const_cast<char*>(path);
         int32_t numLabels;
         file.read(reinterpret_cast<char*>(&numLabels), sizeof(numLabels));
