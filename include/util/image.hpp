@@ -2,7 +2,10 @@
 #include <cstdio>
 #include <vector>
 #include <optional>
+#include <filesystem>
+#include <cstring>
 #include <glm/gtc/random.hpp>
+#include <raylib.h>
 
 std::optional<std::vector<float>> augmentImage(
     const std::vector<float> &image,
@@ -58,3 +61,50 @@ std::optional<std::vector<float>> augmentImage(
 
     return transformed;
 }
+
+struct GeneralImage {
+    std::vector<float> data;
+    uint32_t width;
+    uint32_t height;
+
+    size_t id(const size_t x, const size_t y, const size_t channel) const {
+        return (y * width + x) * 3 + channel;
+    }
+    size_t repeatedId(int32_t x, int32_t y, const size_t channel) const {
+        x %= static_cast<int32_t>(width);
+        y %= static_cast<int32_t>(height);
+        if (x < 0) { x += static_cast<int32_t>(width); }
+        if (y < 0) { y += static_cast<int32_t>(height); }
+        return this->id(static_cast<size_t>(x), static_cast<size_t>(y), channel);
+    }
+
+    static std::optional<GeneralImage> loadFromFile(const std::filesystem::path &path) {
+        Image img = LoadImage(path.string().c_str());
+        if (img.data == nullptr) { return std::nullopt; }
+        ImageFormat(&img, PIXELFORMAT_UNCOMPRESSED_R8G8B8);
+    
+        int dataSize = GetPixelDataSize(img.width, img.height, img.format);
+        GeneralImage gi = GeneralImage{ .data = std::vector<float>(dataSize / sizeof(uint8_t)), .width = static_cast<uint32_t>(img.width), .height = static_cast<uint32_t>(img.height) };
+        for (size_t i = 0; i < gi.data.size(); i++) {
+            gi.data[i] = static_cast<float>(static_cast<uint8_t*>(img.data)[i]) / 255.0f;
+        }
+    
+        UnloadImage(img);
+        return gi;
+    }
+    bool saveToFile(const std::filesystem::path &path) const {
+        Image img;
+        img.data = malloc(this->data.size() * sizeof(uint8_t));
+        for (size_t i = 0; i < this->data.size(); i++) {
+            static_cast<uint8_t*>(img.data)[i] = static_cast<uint8_t>(glm::clamp(this->data[i], 0.0f, 1.0f) * 255.0f);
+        }
+        img.width = this->width;
+        img.height = this->height;
+        img.mipmaps = 1;
+        img.format = PIXELFORMAT_UNCOMPRESSED_R8G8B8;
+    
+        bool success = ExportImage(img, path.string().c_str());
+        free(img.data);
+        return success;
+    }
+};
